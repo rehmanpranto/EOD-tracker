@@ -24,6 +24,7 @@
             <div class="mt-4 md:mt-0 flex gap-4 w-full md:w-auto">
                 <input type="text" id="agentName" value="Md Mahibur Rahman" class="px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none w-full md:w-64" placeholder="Your Name">
                 <input type="number" id="sessionHours" class="px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none w-24" placeholder="Hrs">
+                <button onclick="viewHistory()" class="px-4 py-2 bg-purple-50 text-purple-600 font-medium rounded-lg hover:bg-purple-100 transition">History</button>
                 <button onclick="clearData()" class="px-4 py-2 bg-red-50 text-red-600 font-medium rounded-lg hover:bg-red-100 transition">Reset Day</button>
             </div>
         </header>
@@ -151,10 +152,30 @@
     </div>
 
     <div id="toast" class="fixed bottom-5 right-5 bg-gray-900 text-white px-6 py-3 rounded-lg shadow-lg opacity-0 transition-opacity duration-300 pointer-events-none">
-        Report copied to clipboard!
+        <span id="toastMessage">Report copied to clipboard!</span>
+    </div>
+
+    <!-- History Modal -->
+    <div id="historyModal" class="fixed inset-0 bg-black bg-opacity-50 hidden flex items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-xl shadow-lg max-w-4xl w-full max-h-[90vh] overflow-y-auto">
+            <div class="sticky top-0 bg-white border-b p-6 flex justify-between items-center">
+                <h2 class="text-2xl font-bold">Your Historical Data</h2>
+                <button onclick="closeHistoryModal()" class="text-gray-500 hover:text-gray-700">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+            <div class="p-6">
+                <div id="historyContent" class="space-y-4">
+                    <p class="text-gray-500">Loading...</p>
+                </div>
+            </div>
+        </div>
     </div>
 
     <script>
+        // API Base URL - adjust if backend is on different server
+        const API_BASE = 'http://localhost:5000/api';
+
         // Data Structure
         let data = {
             new: { dials: 0, connected: 0, conversation: 0, pitched: 0, interested: 0, booked: 0 },
@@ -175,6 +196,8 @@
             });
 
             updateUI();
+            // Try to load today's report from backend
+            loadTodayReport();
         };
 
         // Save on text input change
@@ -239,6 +262,182 @@
                 });
                 saveAndUpdate();
             }
+        }
+
+        // Backend API functions
+        async function saveReportToBackend() {
+            const agentName = document.getElementById('agentName').value || "Unknown";
+            const sessionHours = document.getElementById('sessionHours').value || 0;
+            
+            const payload = {
+                agent_name: agentName,
+                session_date: new Date().toISOString().split('T')[0],
+                session_hours: parseFloat(sessionHours) || 0,
+                new: data.new,
+                redial: data.redial,
+                followup: data.followup,
+                interested: data.interested,
+                q1: document.getElementById('q1').value || '',
+                q2: document.getElementById('q2').value || '',
+                q3: document.getElementById('q3').value || '',
+                q4: document.getElementById('q4').value || '',
+                q5: document.getElementById('q5').value || '',
+                q6: document.getElementById('q6').value || '',
+                rating: parseInt(document.getElementById('rating').value) || null,
+                rating_reason: document.getElementById('ratingReason').value || ''
+            };
+
+            try {
+                const response = await fetch(`${API_BASE}/reports`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                
+                if (response.ok) {
+                    showToast('Report saved to database!');
+                    return true;
+                } else {
+                    showToast('Failed to save to database, but report copied to clipboard');
+                    return false;
+                }
+            } catch (error) {
+                console.error('Backend error:', error);
+                showToast('Cannot reach backend, but report copied to clipboard');
+                return false;
+            }
+        }
+
+        async function loadTodayReport() {
+            const agentName = document.getElementById('agentName').value || "Unknown";
+            
+            try {
+                const response = await fetch(`${API_BASE}/reports/today/${encodeURIComponent(agentName)}`);
+                if (response.ok) {
+                    const result = await response.json();
+                    if (result.report) {
+                        loadReportData(result.report);
+                    }
+                }
+            } catch (error) {
+                console.log('Backend unavailable, using local data');
+            }
+        }
+
+        function loadReportData(report) {
+            data = {
+                new: report.new,
+                redial: report.redial,
+                followup: report.followup,
+                interested: report.interested
+            };
+            
+            document.getElementById('q1').value = report.q1 || '';
+            document.getElementById('q2').value = report.q2 || '';
+            document.getElementById('q3').value = report.q3 || '';
+            document.getElementById('q4').value = report.q4 || '';
+            document.getElementById('q5').value = report.q5 || '';
+            document.getElementById('q6').value = report.q6 || '';
+            document.getElementById('rating').value = report.rating || '';
+            document.getElementById('ratingReason').value = report.rating_reason || '';
+            document.getElementById('sessionHours').value = report.session_hours || '';
+            
+            updateUI();
+        }
+
+        async function viewHistory() {
+            const agentName = document.getElementById('agentName').value || "Unknown";
+            const modal = document.getElementById('historyModal');
+            const content = document.getElementById('historyContent');
+            
+            modal.classList.remove('hidden');
+            content.innerHTML = '<p class="text-gray-500">Loading history...</p>';
+
+            try {
+                const response = await fetch(`${API_BASE}/reports/history/${encodeURIComponent(agentName)}`);
+                const result = await response.json();
+                
+                if (result.success && result.reports.length > 0) {
+                    content.innerHTML = `
+                        <div class="mb-6 p-4 bg-blue-50 rounded-lg">
+                            <h3 class="font-bold text-blue-900 mb-2">Summary Stats</h3>
+                            <div id="statsDiv" class="text-sm text-blue-800"></div>
+                        </div>
+                        <div id="reportsDiv" class="space-y-6"></div>
+                    `;
+                    
+                    // Calculate and show stats
+                    const stats = await getAgentStats(agentName);
+                    if (stats) {
+                        const statsDiv = document.getElementById('statsDiv');
+                        statsDiv.innerHTML = `
+                            <p>Total Reports: <strong>${stats.total_reports}</strong></p>
+                            <p>Total Dials: <strong>${stats.total_dials}</strong> (Avg: ${stats.avg_dials_per_session}/session)</p>
+                            <p>Total Conversations: <strong>${stats.total_conversations}</strong></p>
+                            <p>Total Booked: <strong>${stats.total_booked}</strong> (Avg: ${stats.avg_booked_per_session}/session)</p>
+                            <p>Average Rating: <strong>${stats.avg_rating}/10</strong></p>
+                        `;
+                    }
+                    
+                    // Display reports
+                    const reportsDiv = document.getElementById('reportsDiv');
+                    reportsDiv.innerHTML = result.reports.map(report => `
+                        <div class="border border-gray-200 rounded-lg p-4 hover:bg-gray-50">
+                            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-3">
+                                <div class="text-sm">
+                                    <div class="text-gray-500 text-xs">Date</div>
+                                    <div class="font-semibold">${new Date(report.session_date).toLocaleDateString()}</div>
+                                </div>
+                                <div class="text-sm">
+                                    <div class="text-gray-500 text-xs">Dials</div>
+                                    <div class="font-semibold text-blue-600">${report.new.dials + report.redial.dials + report.followup.attempted + report.interested.attempted}</div>
+                                </div>
+                                <div class="text-sm">
+                                    <div class="text-gray-500 text-xs">Booked</div>
+                                    <div class="font-semibold text-green-600">${report.new.booked + report.redial.booked + report.interested.booked}</div>
+                                </div>
+                                <div class="text-sm">
+                                    <div class="text-gray-500 text-xs">Rating</div>
+                                    <div class="font-semibold text-purple-600">${report.rating || '-'}/10</div>
+                                </div>
+                            </div>
+                            <div class="text-xs text-gray-600 border-t pt-2">
+                                <p><strong>Best call:</strong> ${report.q2 ? report.q2.substring(0, 100) + '...' : 'N/A'}</p>
+                            </div>
+                        </div>
+                    `).join('');
+                } else {
+                    content.innerHTML = '<p class="text-gray-500">No records found. Backend may be offline.</p>';
+                }
+            } catch (error) {
+                content.innerHTML = `<p class="text-red-500">Error loading history: ${error.message}</p>`;
+                console.error('Error:', error);
+            }
+        }
+
+        async function getAgentStats(agentName) {
+            try {
+                const response = await fetch(`${API_BASE}/stats/${encodeURIComponent(agentName)}`);
+                if (response.ok) {
+                    const result = await response.json();
+                    return result.stats;
+                }
+            } catch (error) {
+                console.error('Error fetching stats:', error);
+            }
+            return null;
+        }
+
+        function closeHistoryModal() {
+            document.getElementById('historyModal').classList.add('hidden');
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            const toastMessage = document.getElementById('toastMessage');
+            toastMessage.textContent = message;
+            toast.classList.remove('opacity-0');
+            setTimeout(() => toast.classList.add('opacity-0'), 3000);
         }
 
         function generateReport() {
@@ -306,9 +505,9 @@ Submitted by ${name} at ${time}`;
 
             // Copy to clipboard
             navigator.clipboard.writeText(report).then(() => {
-                const toast = document.getElementById('toast');
-                toast.classList.remove('opacity-0');
-                setTimeout(() => toast.classList.add('opacity-0'), 3000);
+                showToast('Report copied to clipboard!');
+                // Try to save to backend
+                saveReportToBackend();
             });
         }
     </script>
